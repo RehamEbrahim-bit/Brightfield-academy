@@ -1,10 +1,10 @@
 import { Link, useRouterState, useHydrated } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { GraduationCap, LayoutDashboard, ClipboardList, Users, UserRound, School, BookOpen, Layers, CalendarCheck, FileText, Award, Wallet, CreditCard, ChevronRight, Menu, X, Settings2, RefreshCw, Building2, Database, LoaderCircle } from 'lucide-react';
+import { GraduationCap, LayoutDashboard, ClipboardList, Users, UserRound, School, BookOpen, Layers, CalendarCheck, FileText, Award, Wallet, CreditCard, ChevronRight, Menu, X, Settings2, RefreshCw, Building2, Database, LoaderCircle, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from '@/components/ui/dialog';
-import { api, apiBase, dashboardOptions, disconnected } from '@/lib/portal-api';
+import { api, apiBase, dashboardOptions, disconnected, logout } from '@/lib/portal-api';
 export const navigation = [
   { label: 'Dashboard', path: '/', icon: LayoutDashboard, group: '' },
   { label: 'Admissions', path: '/admissions', icon: ClipboardList, group: 'School management' },
@@ -57,7 +57,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
           <div className="topbar-divider" />
           <Button variant="ghost" size="icon" aria-label="Refresh records" title="Refresh records" onClick={() => void queryClient.invalidateQueries()}><RefreshCw className={connection.isFetching ? 'animate-spin' : ''} /></Button>
           <Button variant="ghost" size="icon" aria-label="Connection settings" title="Connection settings" onClick={() => setConnectionOpen(true)}><Settings2 /></Button>
-          <div className="avatar-mark" title="Brightfield Academy">BA</div>
+          <Button variant="ghost" size="sm" onClick={logout} aria-label="Sign out"><LogOut size={15} />Sign out</Button><div className="avatar-mark" title="Brightfield Academy">BA</div>
         </div>
       </header>
       {children}
