@@ -4,6 +4,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import mysql from "mysql2/promise";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 const app = express();
 
@@ -26,6 +27,71 @@ app.use(cors({
 }));
 
 app.use(express.json({ limit: "100kb" }));
+
+// AUTHENTICATION
+const AUTH_TOKEN_TTL_SECONDS = 8 * 60 * 60;
+const authSecret = process.env.JWT_SECRET || "";
+const adminUsername = process.env.ADMIN_USERNAME || "";
+const adminPassword = process.env.ADMIN_PASSWORD || "";
+
+function safeEqual(left, right) {
+  const a = Buffer.from(String(left));
+  const b = Buffer.from(String(right));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function signAuthToken(payload) {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const unsigned = header + "." + body;
+  const signature = createHmac("sha256", authSecret).update(unsigned).digest("base64url");
+  return unsigned + "." + signature;
+}
+
+function verifyAuthToken(token) {
+  if (!authSecret || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const unsigned = parts[0] + "." + parts[1];
+  const expected = createHmac("sha256", authSecret).update(unsigned).digest();
+  let supplied;
+  try { supplied = Buffer.from(parts[2], "base64url"); } catch { return null; }
+  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    if (!payload.sub || !Number.isFinite(payload.exp) || payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch { return null; }
+}
+
+app.post("/api/auth/login", (req, res) => {
+  if (!adminUsername || !adminPassword || authSecret.length < 32) {
+    return res.status(503).json({ message: "Authentication is not configured on the server." });
+  }
+  const { username, password } = req.body || {};
+  if (!safeEqual(username || "", adminUsername) || !safeEqual(password || "", adminPassword)) {
+    return res.status(401).json({ message: "Incorrect username or password." });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const token = signAuthToken({ sub: adminUsername, role: "admin", iat: now, exp: now + AUTH_TOKEN_TTL_SECONDS });
+  res.json({ token, expiresIn: AUTH_TOKEN_TTL_SECONDS, user: { username: adminUsername, role: "admin" } });
+});
+
+function requireAuth(req, res, next) {
+  const authorization = req.headers.authorization || "";
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const user = verifyAuthToken(token);
+  if (!user) return res.status(401).json({ message: "Authentication required. Please sign in again." });
+  req.user = user;
+  next();
+}
+
+// All API endpoints except the login endpoint require a valid signed token.
+app.use("/api", (req, res, next) => {
+  if (req.path === "/auth/login" && req.method === "POST") return next();
+  return requireAuth(req, res, next);
+});
+
 
 // DATABASE CONNECTION
 const pool = mysql.createPool({
