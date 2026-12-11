@@ -131,7 +131,7 @@ function RootComponent() {
   useEffect(() => {
     setAuthenticated(Boolean(window.sessionStorage.getItem(authTokenKey)));
     setAuthReady(true);
-    const expire = () => setAuthenticated(false);
+    const expire = () => { window.sessionStorage.removeItem(authTokenKey); queryClient.clear(); setAuthenticated(false); };
     window.addEventListener("brightfield-auth-expired", expire);
     return () => window.removeEventListener("brightfield-auth-expired", expire);
   }, []);
