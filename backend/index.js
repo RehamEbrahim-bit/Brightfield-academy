@@ -2303,7 +2303,8 @@ app.get("/api/records/:table", async (req, res, next) => {
     }
     const where = conditions.length ? " WHERE " + conditions.join(" AND ") : "";
     const [countRows] = await pool.execute("SELECT COUNT(*) AS total FROM " + req.params.table + where, values);
-    const [rows] = await pool.execute("SELECT * FROM " + req.params.table + where + " ORDER BY " + table.pk + " DESC LIMIT ? OFFSET ?", [...values, limit, offset]);
+    // LIMIT and OFFSET are validated and bounded integers, so interpolate them as SQL integer literals.
+    const [rows] = await pool.execute("SELECT * FROM " + req.params.table + where + " ORDER BY " + table.pk + " DESC LIMIT " + limit + " OFFSET " + offset, values);
     res.json({ rows, total: Number(countRows[0].total) });
   } catch (error) { next(error); }
 });
