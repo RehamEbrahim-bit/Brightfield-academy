@@ -1,0 +1,28 @@
+
+# Dependencies
+**/node_modules/
+
+# Environment variables and secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Build and temporary files
+**/dist/
+**/.output/
+**/.wrangler/
+**/coverage/
+temp-check/
+
+# Database backups and local data
+*.sql
+*.dump
+*.bak
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
