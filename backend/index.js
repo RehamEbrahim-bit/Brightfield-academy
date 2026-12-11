@@ -2161,6 +2161,148 @@ app.delete("/api/payments/:id", async (req, res, next) => {
 });
 
 
+// FRONTEND PORTAL API
+const portalTables = {
+  admission: { pk: "admission_id", columns: ["applicant_first_name", "applicant_last_name", "date_of_birth", "gender", "address", "phone", "application_date", "status"] },
+  student: { pk: "student_id", columns: ["first_name", "last_name", "date_of_birth", "phone", "gender", "admission_date", "address", "class_id", "admission_id"] },
+  teacher: { pk: "teacher_id", columns: ["first_name", "last_name", "email", "specialization", "phone", "hire_date"] },
+  class: { pk: "class_id", columns: ["class_name", "grade_level", "room"] },
+  subject: { pk: "subject_id", columns: ["subject_name", "description"] },
+  class_subject: { pk: "class_subject_id", columns: ["class_id", "subject_id", "teacher_id"] },
+  attendance: { pk: "attendance_id", columns: ["attendance_date", "status", "student_id", "class_id", "teacher_id"] },
+  exam: { pk: "exam_id", columns: ["exam_name", "exam_date", "max_score", "class_subject_id"] },
+  grade: { pk: "grade_id", columns: ["exam_id", "score", "student_id"] },
+  fee: { pk: "fee_id", columns: ["fee_type", "amount", "due_date", "status", "student_id"] },
+  payment: { pk: "payment_id", columns: ["payment_date", "amount_paid", "payment_method", "fee_id"] }
+};
+const portalDependencies = {
+  admission: [{ table: "student", column: "admission_id", label: "Students" }],
+  student: [{ table: "attendance", column: "student_id", label: "Attendance records" }, { table: "grade", column: "student_id", label: "Grades" }, { table: "fee", column: "student_id", label: "Fees" }],
+  teacher: [{ table: "class_subject", column: "teacher_id", label: "Class subjects" }, { table: "attendance", column: "teacher_id", label: "Attendance records" }],
+  class: [{ table: "student", column: "class_id", label: "Students" }, { table: "class_subject", column: "class_id", label: "Class subjects" }, { table: "attendance", column: "class_id", label: "Attendance records" }],
+  subject: [{ table: "class_subject", column: "subject_id", label: "Class subjects" }],
+  class_subject: [{ table: "exam", column: "class_subject_id", label: "Exams" }],
+  exam: [{ table: "grade", column: "exam_id", label: "Grades" }],
+  fee: [{ table: "payment", column: "fee_id", label: "Payments" }]
+};
+function getPortalTable(name, res) {
+  const table = portalTables[name];
+  if (!table) { res.status(404).json({ message: "Unknown record type." }); return null; }
+  return table;
+}
+
+app.get("/api/dashboard", async (req, res, next) => {
+  try {
+    const countEntries = await Promise.all(Object.keys(portalTables).map(async name => {
+      const [rows] = await pool.query("SELECT COUNT(*) AS total FROM " + name);
+      return [name, Number(rows[0].total)];
+    }));
+    const counts = Object.fromEntries(countEntries);
+    const [admissionRows] = await pool.query("SELECT status, COUNT(*) AS total FROM admission GROUP BY status");
+    const admissions = { Approved: 0, Pending: 0, Rejected: 0 };
+    for (const row of admissionRows) admissions[row.status] = Number(row.total);
+    const [recentAdmissions] = await pool.query("SELECT admission_id, applicant_first_name, applicant_last_name, application_date, status FROM admission ORDER BY application_date DESC, admission_id DESC LIMIT 5");
+    const [recentPayments] = await pool.query("SELECT p.payment_id, p.amount_paid, p.payment_date, s.first_name, s.last_name FROM payment p JOIN fee f ON p.fee_id = f.fee_id JOIN student s ON f.student_id = s.student_id ORDER BY p.payment_date DESC, p.payment_id DESC LIMIT 5");
+    const [feeTotals] = await pool.query("SELECT COALESCE(SUM(amount), 0) AS total FROM fee");
+    const [paymentTotals] = await pool.query("SELECT COALESCE(SUM(amount_paid), 0) AS total FROM payment");
+    const [attendance] = await pool.query("SELECT DATE_FORMAT(attendance_date, '%Y-%m-%d') AS date, COUNT(*) AS count FROM attendance GROUP BY attendance_date ORDER BY attendance_date DESC LIMIT 7");
+    res.json({
+      counts, admissions, recentAdmissions, recentPayments,
+      feesTotal: Number(feeTotals[0].total).toFixed(2),
+      paymentsTotal: Number(paymentTotals[0].total).toFixed(2),
+      attendance: attendance.reverse().map(row => ({ date: row.date, count: Number(row.count) }))
+    });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/records/:table", async (req, res, next) => {
+  try {
+    const table = getPortalTable(req.params.table, res);
+    if (!table) return;
+    const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
+    const limit = Math.max(1, Math.min(100, Number.parseInt(req.query.limit, 10) || 10));
+    const offset = (page - 1) * limit;
+    const search = String(req.query.search || "").trim().slice(0, 100);
+    const filterField = String(req.query.filterField || "");
+    const filterValue = String(req.query.filterValue || "").slice(0, 100);
+    const conditions = [];
+    const values = [];
+    if (search) {
+      conditions.push("(" + table.columns.map(column => "CAST(" + column + " AS CHAR) LIKE ?").join(" OR ") + ")");
+      for (let i = 0; i < table.columns.length; i++) values.push("%" + search + "%");
+    }
+    if (filterField && table.columns.includes(filterField) && filterValue) {
+      conditions.push(filterField + " = ?");
+      values.push(filterValue);
+    }
+    const where = conditions.length ? " WHERE " + conditions.join(" AND ") : "";
+    const [countRows] = await pool.execute("SELECT COUNT(*) AS total FROM " + req.params.table + where, values);
+    const [rows] = await pool.execute("SELECT * FROM " + req.params.table + where + " ORDER BY " + table.pk + " DESC LIMIT ? OFFSET ?", [...values, limit, offset]);
+    res.json({ rows, total: Number(countRows[0].total) });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/records/:table/:id/dependencies", async (req, res, next) => {
+  try {
+    if (!getPortalTable(req.params.table, res)) return;
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid record ID." });
+    const dependencies = await Promise.all((portalDependencies[req.params.table] || []).map(async item => {
+      const [rows] = await pool.execute("SELECT COUNT(*) AS total FROM " + item.table + " WHERE " + item.column + " = ?", [id]);
+      return { label: item.label, count: Number(rows[0].total) };
+    }));
+    res.json({ dependencies });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/records/:table", async (req, res, next) => {
+  try {
+    const table = getPortalTable(req.params.table, res);
+    if (!table) return;
+    const input = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    const keys = Object.keys(input);
+    if (!keys.length || keys.some(key => !table.columns.includes(key))) return res.status(400).json({ message: "Invalid record fields." });
+    const placeholders = keys.map(() => "?").join(", ");
+    const [result] = await pool.execute("INSERT INTO " + req.params.table + " (" + keys.join(", ") + ") VALUES (" + placeholders + ")", keys.map(key => input[key] === "" ? null : input[key]));
+    res.status(201).json({ success: true, id: result.insertId });
+  } catch (error) { next(error); }
+});
+
+app.patch("/api/records/:table/:id", async (req, res, next) => {
+  try {
+    const table = getPortalTable(req.params.table, res);
+    if (!table) return;
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid record ID." });
+    const input = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    const keys = Object.keys(input);
+    if (!keys.length || keys.some(key => !table.columns.includes(key))) return res.status(400).json({ message: "Invalid record fields." });
+    const assignments = keys.map(key => key + " = ?").join(", ");
+    const [result] = await pool.execute("UPDATE " + req.params.table + " SET " + assignments + " WHERE " + table.pk + " = ?", [...keys.map(key => input[key] === "" ? null : input[key]), id]);
+    if (!result.affectedRows) {
+      const [existing] = await pool.execute("SELECT 1 FROM " + req.params.table + " WHERE " + table.pk + " = ?", [id]);
+      if (!existing.length) return res.status(404).json({ message: "Record not found." });
+    }
+    res.json({ success: true });
+  } catch (error) { next(error); }
+});
+
+app.delete("/api/records/:table/:id", async (req, res, next) => {
+  try {
+    const table = getPortalTable(req.params.table, res);
+    if (!table) return;
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid record ID." });
+    for (const item of portalDependencies[req.params.table] || []) {
+      const [rows] = await pool.execute("SELECT COUNT(*) AS total FROM " + item.table + " WHERE " + item.column + " = ?", [id]);
+      if (Number(rows[0].total) > 0) return res.status(409).json({ message: "Cannot delete this record while related records exist." });
+    }
+    const [result] = await pool.execute("DELETE FROM " + req.params.table + " WHERE " + table.pk + " = ?", [id]);
+    if (!result.affectedRows) return res.status(404).json({ message: "Record not found." });
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
 // ==============================
 // 404 HANDLER
 // ==============================
