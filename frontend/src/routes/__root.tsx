@@ -8,12 +8,13 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { PortalShell } from "@/components/portal/shell";
 import { Toaster } from "@/components/ui/sonner";
+import { authTokenKey, login } from "@/lib/portal-api";
 
 function NotFoundComponent() {
   return (
@@ -124,12 +125,70 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const [authReady, setAuthReady] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+
+  useEffect(() => {
+    setAuthenticated(Boolean(window.sessionStorage.getItem(authTokenKey)));
+    setAuthReady(true);
+    const expire = () => setAuthenticated(false);
+    window.addEventListener("brightfield-auth-expired", expire);
+    return () => window.removeEventListener("brightfield-auth-expired", expire);
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <PortalShell><Outlet /></PortalShell>
+      {!authReady ? <div className="min-h-screen bg-background" /> : authenticated ? (
+        <PortalShell><Outlet /></PortalShell>
+      ) : (
+        <LoginScreen onSuccess={() => setAuthenticated(true)} />
+      )}
       <Toaster position="bottom-right" />
     </QueryClientProvider>
+  );
+}
+
+function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      await login(username.trim(), password);
+      onSuccess();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to sign in.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
+      <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-xl">
+        <div className="mb-7 flex items-center gap-3">
+          <div className="grid h-12 w-12 place-items-center rounded-xl bg-violet-700 text-white"><span className="text-2xl">✦</span></div>
+          <div><p className="text-xl font-bold text-slate-900">Brightfield Academy</p><p className="text-sm text-slate-500">Secure school management portal</p></div>
+        </div>
+        <h1 className="text-2xl font-bold text-slate-900">Welcome back</h1>
+        <p className="mt-2 text-sm text-slate-500">Sign in to access school records and dashboard.</p>
+        <form onSubmit={handleSubmit} className="mt-7 space-y-4">
+          <label className="block text-sm font-medium text-slate-700">Username
+            <input autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} className="mt-2 block h-11 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-violet-600 focus:ring-2 focus:ring-violet-100" />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Password
+            <input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} className="mt-2 block h-11 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-violet-600 focus:ring-2 focus:ring-violet-100" />
+          </label>
+          {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          <button type="submit" disabled={busy} className="h-11 w-full rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white transition hover:bg-violet-800 disabled:opacity-60">{busy ? "Signing in..." : "Sign in"}</button>
+        </form>
+        <p className="mt-6 text-center text-xs text-slate-400">Authorized staff only · Your session expires after 8 hours</p>
+      </section>
+    </main>
   );
 }
