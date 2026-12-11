@@ -39,6 +39,24 @@ Restart the frontend dev server after changing environment variables.
 
 The frontend must allow requests from `http://localhost:8080` or `http://127.0.0.1:8080`, matching `ALLOWED_ORIGINS` in backend `.env`. If your frontend uses a different port, update `ALLOWED_ORIGINS` accordingly.
 
+## Hosted portal authentication
+
+The deployed portal now requires an administrator login. Configure these variables in the backend hosting provider (Vercel → Project → Settings → Environment Variables):
+
+- `ADMIN_USERNAME`: the administrator login name.
+- `ADMIN_PASSWORD`: a long, unique administrator password.
+- `JWT_SECRET`: a cryptographically random secret of at least 32 characters.
+
+Redeploy the backend after adding or changing these variables. Do not put these secrets in frontend variables, source code, or GitHub. API access uses a signed bearer token that expires after 8 hours. The frontend stores it only for the current browser tab session and provides a Sign out control.
+
+Generate a suitable JWT secret locally with Node.js:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
+```
+
+The login endpoint is `POST /api/auth/login`. All other `/api/*` endpoints require the issued token.
+
 ## API routes
 
 - `GET /api/health`
