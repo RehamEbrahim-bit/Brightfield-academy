@@ -3,14 +3,24 @@ import type { Row, TableName } from '../../shared/schema';
 export interface RecordList { rows: Row[]; total: number; available: boolean; message?: string }
 export interface DashboardData { available: boolean; message?: string; counts: Partial<Record<TableName, number>>; admissions: Record<string, number>; recentAdmissions: Row[]; recentPayments: Row[]; feesTotal: string; paymentsTotal: string; attendance: { date: string; count: number }[] }
 export const apiBase = String(import.meta.env['VITE_API_BASE_URL'] ?? '').replace(/\/$/, '');
+export const authTokenKey = 'brightfield_access_token';
+export function logout() { if (typeof window !== 'undefined') { window.sessionStorage.removeItem(authTokenKey); window.dispatchEvent(new Event('brightfield-auth-expired')); } }
+export async function login(username: string, password: string): Promise<void> {
+  if (!apiBase) throw new ApiError(disconnected);
+  const response = await fetch(`${apiBase}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+  const body = await response.json();
+  if (!response.ok || !body.token) throw new ApiError(body.message ?? 'Sign in failed.');
+  window.sessionStorage.setItem(authTokenKey, body.token);
+}
 export const disconnected = 'Your local MySQL database is not connected.';
 export class ApiError extends Error { constructor(message: string, public fields: Record<string, string> = {}) { super(message); } }
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!apiBase) throw new ApiError(disconnected);
   try {
-    const response = await fetch(`${apiBase}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers }, signal: AbortSignal.timeout(10000) });
+    const token = typeof window !== 'undefined' ? window.sessionStorage.getItem(authTokenKey) : null;
+    const response = await fetch(`${apiBase}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init?.headers }, signal: AbortSignal.timeout(10000) });
     const body = await response.json();
-    if (!response.ok) throw new ApiError(body.message ?? 'The request could not be completed.', body.errors ?? {});
+    if (!response.ok) { if (response.status === 401 && typeof window !== 'undefined') window.dispatchEvent(new Event('brightfield-auth-expired')); throw new ApiError(body.message ?? 'The request could not be completed.', body.errors ?? {}); }
     return body as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;
